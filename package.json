@@ -65,6 +65,7 @@
   },
   "dependencies": {
     "@ainative/ai-kit-a2ui-core": "^0.1.0-alpha.1",
+    "@lucide/svelte": "^1.91.0",
     "bits-ui": "2.24.1",
     "date-fns": "3.6.0"
   },
