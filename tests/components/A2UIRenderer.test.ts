@@ -209,6 +209,203 @@ describe('A2UIRenderer.svelte', () => {
     })
   })
 
+  describe('updateComponents', () => {
+    it('adds, updates, and removes components from the surface', async () => {
+      render(A2UIRenderer, { props: { agentUrl: 'wss://test.example.com' } })
+      await waitFor(() => expect(lastWebSocketInstance?.readyState).toBe(MockWebSocket.OPEN))
+
+      lastWebSocketInstance!.onmessage!(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'createSurface',
+            surfaceId: 'surface-1',
+            components: [{ id: 'a', type: 'text', properties: { value: 'A' } }],
+            dataModel: {},
+          }),
+        })
+      )
+      await waitFor(() => expect(screen.getByText('A')).toBeInTheDocument())
+
+      lastWebSocketInstance!.onmessage!(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'updateComponents',
+            surfaceId: 'surface-1',
+            updates: [
+              { id: 'b', operation: 'add', component: { id: 'b', type: 'text', properties: { value: 'B' } } },
+              {
+                id: 'a',
+                operation: 'update',
+                component: { id: 'a', type: 'text', properties: { value: 'A2' } },
+              },
+            ],
+          }),
+        })
+      )
+      await waitFor(() => {
+        expect(screen.getByText('A2')).toBeInTheDocument()
+        expect(screen.getByText('B')).toBeInTheDocument()
+      })
+
+      lastWebSocketInstance!.onmessage!(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'updateComponents',
+            surfaceId: 'surface-1',
+            updates: [{ id: 'b', operation: 'remove' }],
+          }),
+        })
+      )
+      await waitFor(() => expect(screen.queryByText('B')).not.toBeInTheDocument())
+    })
+  })
+
+  describe('deleteSurface', () => {
+    it('clears the surface and shows the connecting state again', async () => {
+      render(A2UIRenderer, { props: { agentUrl: 'wss://test.example.com' } })
+      await waitFor(() => expect(lastWebSocketInstance?.readyState).toBe(MockWebSocket.OPEN))
+
+      lastWebSocketInstance!.onmessage!(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'createSurface',
+            surfaceId: 'surface-1',
+            components: [{ id: 'a', type: 'text', properties: { value: 'A' } }],
+            dataModel: {},
+          }),
+        })
+      )
+      await waitFor(() => expect(screen.getByText('A')).toBeInTheDocument())
+
+      lastWebSocketInstance!.onmessage!(
+        new MessageEvent('message', { data: JSON.stringify({ type: 'deleteSurface', surfaceId: 'surface-1' }) })
+      )
+      await waitFor(() => expect(screen.queryByText('A')).not.toBeInTheDocument())
+    })
+  })
+
+  describe('updateDataModel remove', () => {
+    it('removes a key from the data model', async () => {
+      render(A2UIRenderer, { props: { agentUrl: 'wss://test.example.com' } })
+      await waitFor(() => expect(lastWebSocketInstance?.readyState).toBe(MockWebSocket.OPEN))
+
+      lastWebSocketInstance!.onmessage!(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'createSurface',
+            surfaceId: 'order',
+            components: [{ id: 'status-1', type: 'text', properties: { value: '/order/status' } }],
+            dataModel: { order: { status: 'pending' } },
+          }),
+        })
+      )
+      await waitFor(() => expect(screen.getByText('pending')).toBeInTheDocument())
+
+      lastWebSocketInstance!.onmessage!(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'updateDataModel',
+            surfaceId: 'order',
+            updates: [{ path: '/order/status', operation: 'remove' }],
+          }),
+        })
+      )
+      await waitFor(() => expect(screen.queryByText('pending')).not.toBeInTheDocument())
+    })
+  })
+
+  describe('onAction prop', () => {
+    it('does not throw when onAction is omitted and a button is clicked', async () => {
+      render(A2UIRenderer, { props: { agentUrl: 'wss://test.example.com' } })
+      await waitFor(() => expect(lastWebSocketInstance?.readyState).toBe(MockWebSocket.OPEN))
+
+      lastWebSocketInstance!.onmessage!(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'createSurface',
+            surfaceId: 'surface-1',
+            components: [{ id: 'btn-1', type: 'button', properties: { label: 'Go', action: 'go' } }],
+            dataModel: {},
+          }),
+        })
+      )
+      await waitFor(() => expect(screen.getByRole('button')).toBeInTheDocument())
+
+      expect(() => screen.getByRole('button').click()).not.toThrow()
+    })
+
+    it('forwards the action to onAction when one component has no action property', async () => {
+      const seen: Array<[string, Record<string, unknown>]> = []
+      render(A2UIRenderer, {
+        props: {
+          agentUrl: 'wss://test.example.com',
+          onAction: (a, c) => seen.push([a, c]),
+        },
+      })
+      await waitFor(() => expect(lastWebSocketInstance?.readyState).toBe(MockWebSocket.OPEN))
+
+      lastWebSocketInstance!.onmessage!(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'createSurface',
+            surfaceId: 'surface-1',
+            components: [{ id: 'btn-1', type: 'button', properties: { label: 'Go' } }],
+            dataModel: {},
+          }),
+        })
+      )
+      await waitFor(() => expect(screen.getByRole('button')).toBeInTheDocument())
+
+      screen.getByRole('button').click()
+      await waitFor(() => expect(seen).toHaveLength(1))
+      expect(seen[0][0]).toBe('click')
+    })
+  })
+
+  describe('userAction send failure', () => {
+    it('logs and swallows the error without crashing when sending a userAction throws', async () => {
+      // Caught and logged (not surfaced as the connecting/error/disconnected
+      // view), so the surface stays interactive - the user can retry the
+      // action rather than being dropped into a full error screen for a
+      // single failed send.
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      render(A2UIRenderer, { props: { agentUrl: 'wss://test.example.com' } })
+      await waitFor(() => expect(lastWebSocketInstance?.readyState).toBe(MockWebSocket.OPEN))
+
+      lastWebSocketInstance!.onmessage!(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'createSurface',
+            surfaceId: 'surface-1',
+            components: [{ id: 'btn-1', type: 'button', properties: { label: 'Go', action: 'go' } }],
+            dataModel: {},
+          }),
+        })
+      )
+      await waitFor(() => expect(screen.getByRole('button')).toBeInTheDocument())
+
+      vi.spyOn(lastWebSocketInstance!, 'send').mockImplementation(() => {
+        throw new Error('send failed')
+      })
+
+      expect(() => screen.getByRole('button').click()).not.toThrow()
+      await waitFor(() => expect(consoleSpy).toHaveBeenCalledWith('Failed to send user action:', expect.any(Error)))
+      expect(screen.getByRole('button')).toBeInTheDocument()
+
+      consoleSpy.mockRestore()
+    })
+  })
+
+  describe('Disconnected state', () => {
+    it('shows a disconnected message when the transport status becomes disconnected', async () => {
+      render(A2UIRenderer, { props: { agentUrl: 'wss://test.example.com' } })
+      await waitFor(() => expect(lastWebSocketInstance?.readyState).toBe(MockWebSocket.OPEN))
+
+      lastWebSocketInstance!.close()
+      await waitFor(() => expect(screen.getByText(/disconnected/i)).toBeInTheDocument())
+    })
+  })
+
   describe('Error Handling', () => {
     it('shows error state on connection failure', async () => {
       class FailingWebSocket extends MockWebSocket {
