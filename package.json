@@ -57,8 +57,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:ssr": "SSR_TESTS=1 vitest run tests/ssr.test.ts tests/hydration.test.ts",
     "format": "prettier --write \"src/**/*.{ts,svelte}\" \"tests/**/*.{ts,svelte}\"",
-    "prepublishOnly": "npm run build && npm run test"
+    "prepublishOnly": "npm run build && npm run test && npm run test:ssr",
+    "test:all": "npm run test && npm run test:ssr"
   },
   "peerDependencies": {
     "svelte": "^5.33.0"
