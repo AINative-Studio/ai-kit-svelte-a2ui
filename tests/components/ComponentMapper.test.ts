@@ -32,6 +32,38 @@ function renderMapper(
 }
 
 describe('ComponentMapper.svelte - additional component adapters', () => {
+  describe('Heading', () => {
+    it('renders level 2 as an h2', () => {
+      const { container } = renderMapper({
+        id: 'h-1',
+        type: 'heading',
+        properties: { value: 'Section', level: 2 },
+      })
+      expect(container.querySelector('h2')?.textContent).toBe('Section')
+    })
+
+    it('renders level 3 as an h3', () => {
+      const { container } = renderMapper({
+        id: 'h-1',
+        type: 'heading',
+        properties: { value: 'Subsection', level: 3 },
+      })
+      expect(container.querySelector('h3')?.textContent).toBe('Subsection')
+    })
+
+    it('renders an unspecified level as an h1', () => {
+      const { container } = renderMapper({ id: 'h-1', type: 'heading', properties: { value: 'Title' } })
+      expect(container.querySelector('h1')?.textContent).toBe('Title')
+    })
+  })
+
+  describe('Divider', () => {
+    it('renders a horizontal rule', () => {
+      const { container } = renderMapper({ id: 'd-1', type: 'divider', properties: {} })
+      expect(container.querySelector('hr')).toBeInTheDocument()
+    })
+  })
+
   describe('CheckBox', () => {
     it('renders a checkbox with a label', () => {
       renderMapper({
@@ -110,6 +142,34 @@ describe('ComponentMapper.svelte - additional component adapters', () => {
     it('renders an empty list gracefully', () => {
       const { container } = renderMapper({ id: 'list-1', type: 'list', properties: {} })
       expect(container.querySelector('.a2ui-list')).toBeInTheDocument()
+    })
+
+    it('renders non-clickable items as plain divs with descriptions', () => {
+      renderMapper({
+        id: 'list-1',
+        type: 'list',
+        properties: {
+          clickable: false,
+          items: [{ id: 'a', label: 'First', description: 'A detail' }],
+        },
+      })
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(screen.getByText('A detail')).toBeInTheDocument()
+    })
+
+    it('renders dividers between items when dividers is set', () => {
+      const { container } = renderMapper({
+        id: 'list-1',
+        type: 'list',
+        properties: {
+          dividers: true,
+          items: [
+            { id: 'a', label: 'First' },
+            { id: 'b', label: 'Second' },
+          ],
+        },
+      })
+      expect(container.querySelectorAll('hr')).toHaveLength(1)
     })
   })
 
@@ -240,6 +300,24 @@ describe('ComponentMapper.svelte - additional component adapters', () => {
       )
       const img = screen.getByAltText('Avatar') as HTMLImageElement
       expect(img.src).toBe('https://example.com/me.jpg')
+    })
+
+    it('wraps the image in an avatar container when circular is set', () => {
+      const { container } = renderMapper({
+        id: 'img-1',
+        type: 'image',
+        properties: { src: 'https://example.com/photo.jpg', alt: 'A photo', circular: true },
+      })
+      expect(container.querySelector('.a2ui-avatar img')).toBeInTheDocument()
+    })
+  })
+
+  describe('Unknown component type', () => {
+    it('renders a labeled placeholder for an unrecognized type', () => {
+      const { container } = renderMapper({ id: 'mystery-1', type: 'mystery-widget', properties: {} })
+      expect(container.querySelector('[data-component-type="mystery-widget"]')?.textContent).toBe(
+        '[mystery-widget]'
+      )
     })
   })
 
@@ -394,14 +472,66 @@ describe('ComponentMapper.svelte - additional component adapters', () => {
         properties: { open: true, action: 'modal-toggled' },
       })
       await tick()
-      const overlay = document.querySelector('[data-dialog-overlay]') as HTMLElement | null
-      // Escape key is the most reliable close trigger across environments.
+      // Escape key is the most reliable close trigger across environments
+      // (unlike Select, bits-ui's Dialog also binds a real keydown handler).
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await waitFor(() => expect(actions.length).toBeGreaterThan(0))
+      expect(actions[0]).toEqual(['modal-toggled', { componentId: 'modal-1', open: false }])
+    })
+  })
+
+  describe('CheckBox interaction', () => {
+    it('emits dataChange and action when clicked', async () => {
+      const { dataChanges, actions } = renderMapper(
+        { id: 'check-1', type: 'checkbox', properties: { label: 'Agree', checked: '/form/agreed', action: 'toggle' } },
+        { dataModel: { form: { agreed: false } } }
+      )
+      await screen.getByRole('checkbox').click()
+
+      expect(dataChanges).toEqual([['/form/agreed', true]])
+      expect(actions[0]).toEqual(['toggle', { componentId: 'check-1', checked: true }])
+    })
+  })
+
+  describe('Slider interaction', () => {
+    it('emits dataChange and action when the thumb is moved with the keyboard', async () => {
+      const { dataChanges, actions } = renderMapper(
+        {
+          id: 'slider-1',
+          type: 'slider',
+          properties: { label: 'Volume', value: '/settings/volume', min: 0, max: 100, action: 'set-volume' },
+        },
+        { dataModel: { settings: { volume: 10 } } }
+      )
+
+      const thumb = screen.getByRole('slider')
+      thumb.focus()
+      thumb.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      await waitFor(() => expect(dataChanges.length).toBeGreaterThan(0))
+
+      expect(dataChanges[0][0]).toBe('/settings/volume')
+      expect(actions[0]).toEqual(['set-volume', { componentId: 'slider-1', value: dataChanges[0][1] }])
+    })
+  })
+
+  describe('DateTimeInput interaction', () => {
+    it('opens the popover and selects a date', async () => {
+      const { dataChanges, actions } = renderMapper(
+        { id: 'date-1', type: 'dateTimeInput', properties: { label: 'Date', value: '/order/date', action: 'set-date' } },
+        { dataModel: { order: { date: '' } } }
+      )
+
+      await screen.getByRole('button').click()
       await tick()
-      if (actions.length > 0) {
-        expect(actions[0]).toEqual(['modal-toggled', { componentId: 'modal-1', open: false }])
-      }
-      void overlay
+
+      // Skip days bits-ui renders outside the current month (disabled by
+      // default) so the click lands on a real, selectable day.
+      const dayCell = document.body.querySelector(
+        '[data-bits-day]:not([data-outside-month]):not([data-disabled])'
+      ) as HTMLElement | null
+      expect(dayCell).not.toBeNull()
+      dayCell!.click()
+      await waitFor(() => expect(dataChanges.length + actions.length).toBeGreaterThan(0))
     })
   })
 })

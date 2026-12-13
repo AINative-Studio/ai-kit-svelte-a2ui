@@ -184,6 +184,20 @@ describe('agentStore', () => {
     unsub()
   })
 
+  it('sets error when the initial connection attempt itself rejects', async () => {
+    // Fired before the socket ever reaches OPEN, so this rejects
+    // connect()'s own promise - distinct from an error on an
+    // already-established connection (the case above).
+    const store = agentStore('wss://test.example.com')
+    const unsub = store.subscribe(() => {})
+
+    lastWebSocketInstance!.onerror!(new Event('error'))
+    await Promise.resolve()
+
+    expect(get(store).error).toBeInstanceOf(Error)
+    unsub()
+  })
+
   it('reconnects automatically after an unexpected disconnect', async () => {
     const store = agentStore('wss://test.example.com', { reconnectDelayMs: 10 })
     const unsub = store.subscribe(() => {})
@@ -231,6 +245,18 @@ describe('agentStore', () => {
     store.sendAction('submit', { foo: 'bar' })
 
     expect(sendSpy).toHaveBeenCalledWith(expect.stringContaining('"type":"userAction"'))
+    unsub()
+  })
+
+  it('sendAction is a no-op before a surface exists', async () => {
+    const store = agentStore('wss://test.example.com')
+    const unsub = store.subscribe(() => {})
+    await waitUntilOpen()
+
+    const sendSpy = vi.spyOn(lastWebSocketInstance!, 'send')
+    store.sendAction('submit')
+
+    expect(sendSpy).not.toHaveBeenCalled()
     unsub()
   })
 
