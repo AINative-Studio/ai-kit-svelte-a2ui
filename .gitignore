@@ -1,6 +1,7 @@
 # Python (examples/*/agent)
 __pycache__/
 *.pyc
+.venv/
 
 # Logs
 logs
