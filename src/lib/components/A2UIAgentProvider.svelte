@@ -5,7 +5,7 @@
    * context API, so componentStore/actionStore/connectionStore can all
    * read from the same agent without each opening its own WebSocket.
    */
-  import { onDestroy, untrack, type Snippet } from 'svelte'
+  import { onMount, onDestroy, untrack, type Snippet } from 'svelte'
   import { agentStore, type AgentStoreOptions } from '../stores/agentStore'
   import { setAgentContext } from '../stores/context'
 
@@ -22,11 +22,17 @@
   setAgentContext(agent)
 
   // agentStore is a lazy readable - it only connects once subscribed.
-  // Subscribe here unconditionally so the connection starts as soon as
-  // this provider mounts, the same as the Vue composable's onMounted
-  // connect, rather than only on a descendant's first store read.
-  const unsubscribe = agent.subscribe(() => {})
-  onDestroy(unsubscribe)
+  // Subscribing (and therefore opening the WebSocket) must happen
+  // inside onMount, not at the top level: svelte/server's render()
+  // runs top-level script code but never calls onMount, so a
+  // top-level subscribe would open (and then, in onDestroy, tear
+  // down) a real connection during SSR, where there is no browser
+  // WebSocket to open one with in the first place.
+  let unsubscribe: (() => void) | undefined
+  onMount(() => {
+    unsubscribe = agent.subscribe(() => {})
+  })
+  onDestroy(() => unsubscribe?.())
 </script>
 
 {@render children?.()}
